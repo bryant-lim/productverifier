@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Warranties - User Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        body { font-family: 'Lato', sans-serif; }
+    </style>
+    <script>
+        function userDashboard() {
+            return {
+                warranties: [],
+                selectedWarranty: null,
+                loading: true,
+                
+                async init() {
+                    await this.loadWarranties();
+                },
+                
+                async loadWarranties() {
+                    try {
+                        const response = await fetch('/api/user/warranties', {
+                            credentials: 'include'
+                        });
+                        if (response.ok) {
+                            const data = await response.json();
+                            this.warranties = data.warranties || [];
+                        } else if (response.status === 401) {
+                            window.location.href = '/';
+                        }
+                    } catch (error) {
+                        console.error('Failed to load warranties', error);
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                
+                async viewWarranty(warrantyId) {
+                    try {
+                        const response = await fetch(`/api/user/warranty/${warrantyId}`, {
+                            credentials: 'include'
+                        });
+                        if (response.ok) {
+                            this.selectedWarranty = await response.json();
+                        }
+                    } catch (error) {
+                        console.error('Failed to load warranty', error);
+                    }
+                },
+                
+                async logout() {
+                    await fetch('/user/logout', { method: 'POST', credentials: 'include' });
+                    window.location.href = '/';
+                },
+                
+                formatDate(dateString) {
+                    if (!dateString) return '';
+                    const date = new Date(dateString);
+                    return date.toLocaleDateString();
+                },
+                
+                getStatusColor(status) {
+                    const colors = {
+                        'pending': 'bg-yellow-100 text-yellow-800 border-yellow-300',
+                        'approved': 'bg-green-100 text-green-800 border-green-300',
+                        'rejected': 'bg-red-100 text-red-800 border-red-300'
+                    };
+                    return colors[status] || 'bg-gray-100 text-gray-800 border-gray-300';
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div x-data="userDashboard()" x-init="init()">
+        <!-- Header -->
+        <header class="bg-white shadow-sm mb-8">
+            <div class="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
+                <h1 class="text-3xl font-bold text-gray-800">My Warranties</h1>
+                <div class="flex gap-4">
+                    <a href="/" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-semibold">Home</a>
+                    <button @click="logout()" class="bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-lg font-semibold">Logout</button>
+                </div>
+            </div>
+        </header>
+
+        <div class="max-w-7xl mx-auto px-6 pb-8">
+            <!-- Stats Bento Boxes -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                <div class="bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl p-6 text-white shadow-xl">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-blue-100 text-sm font-semibold">Total Warranties</p>
+                            <p class="text-4xl font-bold" x-text="warranties.length"></p>
+                        </div>
+                        <i class="fas fa-shield-alt text-5xl opacity-30"></i>
+                    </div>
+                </div>
+                <div class="bg-gradient-to-br from-green-500 to-green-600 rounded-2xl p-6 text-white shadow-xl">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-green-100 text-sm font-semibold">Approved</p>
+                            <p class="text-4xl font-bold" x-text="warranties.filter(w => w.status === 'approved').length"></p>
+                        </div>
+                        <i class="fas fa-check-circle text-5xl opacity-30"></i>
+                    </div>
+                </div>
+                <div class="bg-gradient-to-br from-yellow-500 to-yellow-600 rounded-2xl p-6 text-white shadow-xl">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-yellow-100 text-sm font-semibold">Pending</p>
+                            <p class="text-4xl font-bold" x-text="warranties.filter(w => w.status === 'pending').length"></p>
+                        </div>
+                        <i class="fas fa-clock text-5xl opacity-30"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Warranties Grid - Bento Box Layout -->
+            <div x-show="!loading && warranties.length > 0" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <template x-for="warranty in warranties" :key="warranty.id">
+                    <div @click="viewWarranty(warranty.id)" class="bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all cursor-pointer border-2 border-gray-100 hover:border-blue-300">
+                        <div class="flex items-start justify-between mb-4">
+                            <div class="flex-1">
+                                <h3 class="text-xl font-bold text-gray-800 mb-1" x-text="warranty.product_model"></h3>
+                                <p class="text-sm text-gray-500" x-text="'QR: ' + warranty.qr_token"></p>
+                            </div>
+                            <span :class="getStatusColor(warranty.status)" class="px-3 py-1 rounded-full text-xs font-semibold border" x-text="warranty.status.toUpperCase()"></span>
+                        </div>
+                        <div class="space-y-2 text-sm">
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">Purchase Date:</span>
+                                <span class="font-semibold" x-text="formatDate(warranty.purchase_date)"></span>
+                            </div>
+                            <div class="flex justify-between" x-show="warranty.expiry_date">
+                                <span class="text-gray-600">Expires:</span>
+                                <span class="font-semibold" x-text="formatDate(warranty.expiry_date)"></span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-600">Registered:</span>
+                                <span class="font-semibold" x-text="formatDate(warranty.registered_at)"></span>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <div x-show="!loading && warranties.length === 0" class="text-center py-12 bg-white rounded-2xl shadow-lg">
+                <i class="fas fa-inbox text-6xl text-gray-300 mb-4"></i>
+                <p class="text-xl text-gray-600 mb-2">No warranties registered yet</p>
+                <a href="/" class="text-blue-600 hover:text-blue-700 font-semibold">Register a warranty →</a>
+            </div>
+
+            <!-- Warranty Detail Modal -->
+            <div x-show="selectedWarranty" @click.away="selectedWarranty = null" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                <div class="bg-white rounded-2xl p-8 max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+                    <div class="flex justify-between items-center mb-6">
+                        <h2 class="text-3xl font-bold text-gray-800">Warranty Details</h2>
+                        <button @click="selectedWarranty = null" class="text-gray-500 hover:text-gray-700 text-2xl">×</button>
+                    </div>
+                    <div class="space-y-4">
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="bg-gray-50 rounded-xl p-4">
+                                <p class="text-sm text-gray-600 mb-1">Product Model</p>
+                                <p class="font-bold text-gray-800" x-text="selectedWarranty?.product_model"></p>
+                            </div>
+                            <div class="bg-gray-50 rounded-xl p-4">
+                                <p class="text-sm text-gray-600 mb-1">QR Token</p>
+                                <p class="font-bold text-gray-800" x-text="selectedWarranty?.qr_token"></p>
+                            </div>
+                            <div class="bg-gray-50 rounded-xl p-4">
+                                <p class="text-sm text-gray-600 mb-1">Batch ID</p>
+                                <p class="font-bold text-gray-800" x-text="selectedWarranty?.batch_id"></p>
+                            </div>
+                            <div class="bg-gray-50 rounded-xl p-4">
+                                <p class="text-sm text-gray-600 mb-1">Status</p>
+                                <span :class="getStatusColor(selectedWarranty?.status)" class="px-3 py-1 rounded-full text-xs font-semibold border" x-text="selectedWarranty?.status?.toUpperCase()"></span>
+                            </div>
+                            <div class="bg-gray-50 rounded-xl p-4">
+                                <p class="text-sm text-gray-600 mb-1">Purchase Date</p>
+                                <p class="font-bold text-gray-800" x-text="formatDate(selectedWarranty?.purchase_date)"></p>
+                            </div>
+                            <div class="bg-gray-50 rounded-xl p-4" x-show="selectedWarranty?.expiry_date">
+                                <p class="text-sm text-gray-600 mb-1">Expiry Date</p>
+                                <p class="font-bold text-gray-800" x-text="formatDate(selectedWarranty?.expiry_date)"></p>
+                            </div>
+                        </div>
+                        <div class="bg-gray-50 rounded-xl p-4">
+                            <p class="text-sm text-gray-600 mb-1">Document</p>
+                            <a :href="'/api/documents/' + selectedWarranty?.document_path?.split('/').pop()" target="_blank" class="text-blue-600 hover:text-blue-700 font-semibold">
+                                <i class="fas fa-file-pdf mr-2"></i>View Document
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.9.1/dist/cdn.min.js"></script>
+</body>
+</html>
+

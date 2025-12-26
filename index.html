@@ -3,16 +3,15 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Product Authentication</title>
+    <title>Product Authentication & E-Warranty</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     
     <style>
         body {
-            font-family: 'Roboto', sans-serif;
+            font-family: 'Lato', sans-serif;
         }
-        /*verified check */
         @keyframes verifiedAnimation {
             0% { opacity: 0; transform: scale(0.5); }
             50% { opacity: 1; transform: scale(1.1); }
@@ -22,134 +21,594 @@
             animation: verifiedAnimation 1s ease-in-out;
         }
     </style>
-</head>
-<body class="bg-gray-900 text-gray-100 min-h-screen flex items-center justify-center">
+    <script>
+        function productVerification() {
+            return {
+                activeTab: 'verify',
+                verifyForm: { identifier: '' },
+                verifyMessage: '',
+                verifySuccess: false,
+                verifyResult: null,
+                registerForm: {
+                    identifier: '',
+                    customer_name: '',
+                    email: '',
+                    password: '',
+                    phone: '',
+                    address: '',
+                    purchase_date: '',
+                    reseller_id: ''
+                },
+                documentFile: null,
+                resellers: [],
+                registerMessage: '',
+                registerSuccess: false,
+                statusForm: { identifier: '' },
+                statusMessage: '',
+                statusRegistered: false,
+                statusResult: null,
+                rateLimitError: false,
+                isUserLoggedIn: false,
+                loginForm: { email: '', password: '' },
+                loginMessage: '',
+                showLoginModal: false,
+                
+                async smartLogin() {
+                    this.loginMessage = '';
+                    try {
+                        const response = await fetch('/api/login', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            credentials: 'include',
+                            body: JSON.stringify({
+                                username: this.loginForm.email,
+                                email: this.loginForm.email,
+                                password: this.loginForm.password
+                            })
+                        });
+                        const data = await response.json();
+                        if (data.success) {
+                            this.loginMessage = '';
+                            this.showLoginModal = false;
+                            if (data.type === 'admin') {
+                                window.location.href = data.redirect || '/admin/dashboard';
+                            } else if (data.type === 'user') {
+                                window.location.href = data.redirect || '/user/dashboard';
+                            }
+                        } else {
+                            this.loginMessage = data.error || 'Login failed';
+                        }
+                    } catch (error) {
+                        this.loginMessage = 'Connection error. Please try again.';
+                    }
+                },
 
-    <!-- Main Container -->
-    <div class="max-w-lg w-full bg-gray-800 rounded-lg shadow-lg p-8" x-data="{ 
-        verified: false, 
-        showRegister: false, 
-        showCamera: false, 
-        productSerial: '',
-        verificationMessage: '',
-        registrationMessage: '',
-        name: '',
-        email: '',
-        async verifyProduct() {
-            const response = await fetch('http://localhost:5000/verify', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
+                async init() {
+                    await this.loadResellers();
+                    await this.checkUserLogin();
                 },
-                body: JSON.stringify({ product_code: this.productSerial }),
-            });
-            const data = await response.json();
-            this.verified = data.verified;
-            this.verificationMessage = data.message;
-        },
-        async registerProduct() {
-            const response = await fetch('http://localhost:5000/register', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
+                
+                async checkUserLogin() {
+                    try {
+                        const response = await fetch('/api/user/current', { credentials: 'include' });
+                        if (response.ok) {
+                            const data = await response.json();
+                            this.isUserLoggedIn = data.user !== null;
+                            if (data.user) {
+                                // Pre-fill form with user details
+                                this.registerForm.email = data.user.email || '';
+                                this.registerForm.customer_name = data.user.name || '';
+                                this.registerForm.phone = data.user.phone || '';
+                                this.registerForm.address = data.user.address || '';
+                            }
+                        }
+                    } catch (error) {
+                        console.error('Failed to check user login', error);
+                    }
                 },
-                body: JSON.stringify({
-                    name: this.name,
-                    email: this.email,
-                    product_code: this.productSerial
-                }),
-            });
-            const data = await response.json();
-            this.registrationMessage = data.message;
-            if (data.success) {
-                this.showRegister = false;
+                
+                async loadResellers() {
+                    try {
+                        const response = await fetch('/api/resellers');
+                        if (response.ok) {
+                            const data = await response.json();
+                            this.resellers = data.resellers || [];
+                        }
+                    } catch (error) {
+                        console.error('Failed to load resellers', error);
+                    }
+                },
+                
+                async goToRegister(identifier) {
+                    this.activeTab = 'register';
+                    this.registerForm.identifier = identifier;
+                    // Check if user is logged in and load their details
+                    await this.checkUserLogin();
+                },
+
+                async verifyProduct() {
+                    this.verifyMessage = '';
+                    this.verifySuccess = false;
+                    this.verifyResult = null;
+                    this.rateLimitError = false;
+
+                    if (!this.verifyForm.identifier || !this.verifyForm.identifier.trim()) {
+                        this.verifyMessage = 'Please enter a QR token or serial number';
+                        return;
+                    }
+
+                    try {
+                        const identifier = this.verifyForm.identifier.trim();
+                        const body = {};
+                        
+                        if (identifier.startsWith('QR-') || identifier.includes('-')) {
+                            body.qr_token = identifier;
+                        } else {
+                            body.serial_number = identifier;
+                        }
+
+                        const response = await fetch('/api/verify', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(body)
+                        });
+
+                        if (response.status === 429) {
+                            this.rateLimitError = true;
+                            this.verifyMessage = 'Too many requests. Please wait a moment.';
+                            setTimeout(() => this.rateLimitError = false, 5000);
+                            return;
+                        }
+
+                        const data = await response.json();
+
+                        if (response.ok && data.verified) {
+                            this.verifySuccess = true;
+                            this.verifyResult = data;
+                            this.verifyMessage = data.message;
+                        } else {
+                            this.verifySuccess = false;
+                            this.verifyMessage = data.message || data.error || 'Verification failed';
+                        }
+                    } catch (error) {
+                        this.verifyMessage = 'Error: Could not connect to server';
+                        console.error('Verification error:', error);
+                    }
+                },
+
+                handleDocumentSelect(event) {
+                    this.documentFile = event.target.files[0];
+                },
+
+                async registerWarranty() {
+                    this.registerMessage = '';
+                    this.registerSuccess = false;
+                    this.rateLimitError = false;
+
+                    if (!this.documentFile) {
+                        this.registerMessage = 'Please select a document file';
+                        return;
+                    }
+
+                    try {
+                        const formData = new FormData();
+                        formData.append('document', this.documentFile);
+                        formData.append('customer_name', this.registerForm.customer_name.trim());
+                        formData.append('email', this.registerForm.email.trim());
+                        formData.append('password', this.registerForm.password);
+                        formData.append('phone', this.registerForm.phone.trim());
+                        formData.append('address', this.registerForm.address.trim());
+                        formData.append('purchase_date', this.registerForm.purchase_date);
+
+                        const identifier = this.registerForm.identifier.trim();
+                        if (identifier.startsWith('QR-') || identifier.includes('-')) {
+                            formData.append('qr_token', identifier);
+                        } else {
+                            formData.append('serial_number', identifier);
+                        }
+                        
+                        if (this.registerForm.reseller_id) {
+                            formData.append('reseller_id', this.registerForm.reseller_id);
+                        }
+
+                        const response = await fetch('/api/register-warranty', {
+                            method: 'POST',
+                            body: formData
+                        });
+
+                        if (response.status === 429) {
+                            this.rateLimitError = true;
+                            this.registerMessage = 'Too many requests. Please wait a moment.';
+                            setTimeout(() => this.rateLimitError = false, 5000);
+                            return;
+                        }
+
+                        const data = await response.json();
+
+                        if (response.ok && data.success) {
+                            this.registerSuccess = true;
+                            this.registerMessage = data.message + ' Redirecting to dashboard...';
+                            // Redirect to user dashboard
+                            setTimeout(() => {
+                                window.location.href = data.redirect || '/user/dashboard';
+                            }, 2000);
+                        } else {
+                            this.registerSuccess = false;
+                            this.registerMessage = data.error || 'Registration failed';
+                        }
+                    } catch (error) {
+                        this.registerMessage = 'Error: Could not connect to server';
+                        console.error('Registration error:', error);
+                    }
+                },
+
+                async checkWarrantyStatus() {
+                    this.statusMessage = '';
+                    this.statusRegistered = false;
+                    this.statusResult = null;
+                    this.rateLimitError = false;
+
+                    if (!this.statusForm.identifier || !this.statusForm.identifier.trim()) {
+                        this.statusMessage = 'Please enter a QR token or serial number';
+                        return;
+                    }
+
+                    try {
+                        const identifier = this.statusForm.identifier.trim();
+                        const body = {};
+                        if (identifier.startsWith('QR-') || identifier.includes('-')) {
+                            body.qr_token = identifier;
+                        } else {
+                            body.serial_number = identifier;
+                        }
+
+                        const response = await fetch('/api/warranty-status', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(body)
+                        });
+
+                        if (response.status === 429) {
+                            this.rateLimitError = true;
+                            this.statusMessage = 'Too many requests. Please wait a moment.';
+                            setTimeout(() => this.rateLimitError = false, 5000);
+                            return;
+                        }
+
+                        const data = await response.json();
+
+                        if (response.ok) {
+                            this.statusResult = data;
+                            this.statusRegistered = data.registered;
+                            this.statusMessage = data.registered 
+                                ? 'Warranty is registered' 
+                                : data.message || 'No warranty registration found';
+                        } else {
+                            this.statusMessage = data.error || 'Status check failed';
+                        }
+                    } catch (error) {
+                        this.statusMessage = 'Error: Could not connect to server';
+                        console.error('Status check error:', error);
+                    }
+                },
+
+                formatDate(dateString) {
+                    if (!dateString) return '';
+                    const date = new Date(dateString);
+                    return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
+                },
+
+                async userLogin() {
+                    // Legacy function - redirect to smart login
+                    await this.smartLogin();
+                }
             }
         }
-    }">
-        
-        <h1 class="text-3xl font-bold text-center text-white mb-6">Verify Your Product</h1>
-        <p class="text-center text-gray-400 text-lg mb-6">To verify, scan the NFC tag, use the camera, or enter the product serial below.</p>
-        
-        <div class="grid grid-cols-3 gap-4 text-center mb-6">
-
-            <div>
-                <i class="fas fa-mobile-alt text-blue-400 text-4xl mb-2 animate-pulse"></i>
-                <p class="text-gray-400 text-sm">Hold phone near NFC tag</p>
+    </script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="max-w-6xl mx-auto p-6" x-data="productVerification()" x-init="init()">
+        <!-- Header -->
+        <header class="bg-white shadow-lg mb-8">
+            <div class="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
+                <div class="flex items-center space-x-3">
+                    <div class="w-10 h-10 bg-gradient-to-br from-blue-600 to-purple-600 rounded-lg flex items-center justify-center">
+                        <i class="fas fa-shield-check text-white text-xl"></i>
+                    </div>
+                    <span class="text-2xl font-bold text-gray-800">Product Verifier</span>
+                </div>
+                <a href="/admin/dashboard" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg font-semibold shadow-md transition-transform hover:scale-105 inline-block">
+                    <i class="fas fa-sign-in-alt mr-2"></i>Login
+                </a>
             </div>
+        </header>
 
-            <div>
-                <button @click="showCamera = true" class="bg-blue-600 p-3 rounded-full shadow-lg transition-transform hover:scale-105">
-                    <i class="fas fa-camera text-white text-2xl"></i>
-                </button>
-                <p class="text-gray-400 text-sm mt-2">Scan with camera</p>
-            </div>
-
-            <div>
-                <i class="fas fa-keyboard text-green-400 text-4xl mb-2 animate-pulse"></i>
-                <p class="text-gray-400 text-sm">Enter product serial</p>
-            </div>
-        </div>
-
-        <div class="mb-6">
-            <input type="text" placeholder="Enter Product Serial" class="w-full px-4 py-3 bg-gray-700 text-white rounded-md focus:ring-4 focus:ring-blue-500 transition" x-model="productSerial">
-            <button @click="verifyProduct()" class="w-full mt-4 py-3 bg-green-600 hover:bg-green-700 text-white font-bold rounded-md shadow-lg transition-transform hover:scale-105">
+        <!-- Action Buttons - 3 columns in a row -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <button @click="activeTab = 'verify'" 
+                    :class="activeTab === 'verify' ? 'bg-green-600 text-white shadow-xl scale-105' : 'bg-white text-gray-700 shadow-md hover:shadow-lg'" 
+                    class="py-6 px-8 rounded-xl font-bold text-xl transition-all duration-300 border-2 border-gray-200 hover:border-green-500">
+                <i class="fas fa-shield-check text-3xl mb-3 block"></i>
                 Verify Product
+            </button>
+            <button @click="activeTab = 'register'" 
+                    :class="activeTab === 'register' ? 'bg-blue-600 text-white shadow-xl scale-105' : 'bg-white text-gray-700 shadow-md hover:shadow-lg'" 
+                    class="py-6 px-8 rounded-xl font-bold text-xl transition-all duration-300 border-2 border-gray-200 hover:border-blue-500">
+                <i class="fas fa-clipboard-check text-3xl mb-3 block"></i>
+                Register Warranty
+            </button>
+            <button @click="activeTab = 'status'" 
+                    :class="activeTab === 'status' ? 'bg-purple-600 text-white shadow-xl scale-105' : 'bg-white text-gray-700 shadow-md hover:shadow-lg'" 
+                    class="py-6 px-8 rounded-xl font-bold text-xl transition-all duration-300 border-2 border-gray-200 hover:border-purple-500">
+                <i class="fas fa-search text-3xl mb-3 block"></i>
+                Warranty Status
             </button>
         </div>
 
-        <div x-show="verificationMessage" x-text="verificationMessage" class="text-center mb-4" :class="verified ? 'text-green-500' : 'text-red-500'"></div>
-
-        <template x-if="verified">
-            <div class="verified-check text-center">
-                <i class="fas fa-check-circle text-green-500 text-5xl mb-4"></i>
-                <p class="text-xl font-bold">Product Verified!</p>
-                <button @click="showRegister = true" class="mt-4 py-2 px-6 bg-blue-600 hover:bg-blue-700 rounded-md text-white shadow-lg transition-transform hover:scale-105">
-                    Register Product
+        <!-- Verify Tab -->
+        <div x-show="activeTab === 'verify'" class="bg-gradient-to-br from-white to-gray-50 rounded-2xl shadow-xl p-8 border-2 border-gray-200">
+            <h2 class="text-3xl font-bold text-center mb-6 text-gray-800">Verify Your Product</h2>
+            <p class="text-center text-gray-600 mb-6 text-lg">Enter your QR token or serial number to verify authenticity</p>
+            
+            <div class="mb-6">
+                <label class="block text-gray-700 mb-2 font-semibold">QR Token or Serial Number</label>
+                <input type="text" 
+                       x-model="verifyForm.identifier" 
+                       placeholder="Enter QR token or serial number" 
+                       class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-green-500 focus:ring-2 focus:ring-green-200 transition text-lg">
+            </div>
+            
+            <div class="flex justify-center">
+                <button @click="verifyProduct()" 
+                        class="px-12 py-4 bg-green-600 hover:bg-green-700 text-white font-bold rounded-lg shadow-lg transition-transform hover:scale-105 text-xl">
+                    <i class="fas fa-check-circle mr-2"></i>Verify Product
                 </button>
             </div>
-        </template>
+            
+            <div x-show="verifyMessage" 
+                 x-text="verifyMessage" 
+                 class="text-center mt-6 text-lg font-semibold" 
+                 :class="verifySuccess ? 'text-green-600' : 'text-red-600'"></div>
+            
+            <template x-if="verifySuccess && verifyResult">
+                <div class="verified-check text-center mt-8 p-8 bg-gradient-to-br from-green-50 to-emerald-50 rounded-2xl border-2 border-green-300 shadow-xl">
+                    <i class="fas fa-check-circle text-green-600 text-6xl mb-4"></i>
+                    <p class="text-2xl font-bold mb-2 text-gray-800">This product is verified as genuine from the original manufacturer.</p>
+                    <div class="text-left mt-4">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div class="bg-gradient-to-br from-blue-50 to-blue-100 rounded-xl p-4 border-2 border-blue-200 shadow-lg">
+                                <p class="text-sm text-gray-600 font-semibold mb-1">Product Model</p>
+                                <p class="text-lg text-gray-800 font-bold" x-text="verifyResult.product_model"></p>
+                            </div>
+                            <div class="bg-gradient-to-br from-green-50 to-green-100 rounded-xl p-4 border-2 border-green-200 shadow-lg">
+                                <p class="text-sm text-gray-600 font-semibold mb-1">Batch ID</p>
+                                <p class="text-lg text-gray-800 font-bold" x-text="verifyResult.batch_id"></p>
+                            </div>
+                            <div x-show="verifyResult.manufacture_date" class="bg-gradient-to-br from-purple-50 to-purple-100 rounded-xl p-4 border-2 border-purple-200 shadow-lg">
+                                <p class="text-sm text-gray-600 font-semibold mb-1">Manufacture Date</p>
+                                <p class="text-lg text-gray-800 font-bold" x-text="verifyResult.manufacture_date"></p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex justify-center mt-6">
+                        <button @click="goToRegister(verifyForm.identifier)" 
+                                class="px-8 py-3 bg-blue-600 hover:bg-blue-700 rounded-lg text-white font-semibold text-lg shadow-lg transition-transform hover:scale-105">
+                            <i class="fas fa-arrow-right mr-2"></i>Register Warranty Now
+                        </button>
+                    </div>
+                </div>
+            </template>
+        </div>
 
-        <template x-if="showCamera">
-            <div class="fixed inset-0 bg-gray-900 bg-opacity-75 flex justify-center items-center z-50">
-                <div class="bg-gray-800 p-8 rounded-lg shadow-lg text-center">
-                    <h2 class="text-3xl font-bold mb-4">Scan Product Code</h2>
-                    <p class="text-gray-400 mb-4">Use your camera to scan the product's QR code or NFC tag.</p>
-                    <!-- QR Code Image -->
-                    <img src="https://via.placeholder.com/150" alt="QR Code" class="mx-auto mb-4 w-32 h-32">
-                    <button @click="showCamera = false" class="bg-blue-600 px-4 py-2 rounded-md text-white hover:bg-blue-700 transition">Close</button>
+        <!-- Register Warranty Tab -->
+        <div x-show="activeTab === 'register'" class="bg-gradient-to-br from-white to-blue-50 rounded-2xl shadow-xl p-8 border-2 border-blue-200">
+            <h2 class="text-3xl font-bold text-center mb-6 text-gray-800">Register E-Warranty</h2>
+            <p class="text-center text-gray-600 mb-6 text-lg">Register your verified product for warranty coverage</p>
+            
+            <form @submit.prevent="registerWarranty()" enctype="multipart/form-data">
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">QR Token or Serial Number *</label>
+                    <input type="text" 
+                           x-model="registerForm.identifier" 
+                           placeholder="Enter QR token or serial number" 
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                           required>
+                </div>
+                
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">Full Name *</label>
+                    <input type="text" 
+                           x-model="registerForm.customer_name" 
+                           placeholder="Enter your full name" 
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                           required>
+                </div>
+                
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">Email *</label>
+                    <input type="email" 
+                           x-model="registerForm.email" 
+                           :disabled="isUserLoggedIn"
+                           placeholder="Enter your email" 
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                           :class="isUserLoggedIn ? 'opacity-60 cursor-not-allowed' : ''"
+                           required>
+                    <p x-show="isUserLoggedIn" class="text-sm text-blue-600 mt-1">Using your logged-in email</p>
+                </div>
+                
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">
+                        Password <span x-show="!isUserLoggedIn">*</span>
+                        <span x-show="isUserLoggedIn" class="text-gray-500 text-sm">(Optional - only if you want to verify)</span>
+                    </label>
+                    <input type="password" 
+                           x-model="registerForm.password" 
+                           :placeholder="isUserLoggedIn ? 'Enter password to verify (optional)' : 'Create a password (min 6 characters)'"
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                           :required="!isUserLoggedIn">
+                    <p class="text-sm text-gray-600 mt-1" x-show="!isUserLoggedIn">Used to access your warranty dashboard</p>
+                </div>
+                
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">Phone *</label>
+                    <input type="tel" 
+                           x-model="registerForm.phone" 
+                           placeholder="Enter your phone number" 
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                           required>
+                </div>
+                
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">Address *</label>
+                    <textarea x-model="registerForm.address" 
+                              placeholder="Enter your address" 
+                              class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                              rows="3" 
+                              required></textarea>
+                </div>
+                
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">Purchase Date *</label>
+                    <input type="date" 
+                           x-model="registerForm.purchase_date" 
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                           required>
+                </div>
+                
+                <div class="mb-5">
+                    <label class="block text-gray-700 mb-2 font-semibold">Purchase From (Reseller) *</label>
+                    <select x-model="registerForm.reseller_id" 
+                            class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                            required>
+                        <option value="">Select a reseller store</option>
+                        <template x-for="reseller in resellers" :key="reseller.id">
+                            <option :value="reseller.id" x-text="reseller.name + ' - ' + reseller.location"></option>
+                        </template>
+                    </select>
+                    <p class="text-sm text-gray-600 mt-1">Select where you purchased this product</p>
+                </div>
+                
+                <div class="mb-6">
+                    <label class="block text-gray-700 mb-2 font-semibold">Purchase Document *</label>
+                    <input type="file" 
+                           @change="handleDocumentSelect($event)"
+                           accept=".pdf,.png,.jpg,.jpeg,.gif,.bmp,.webp"
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 text-lg" 
+                           required>
+                    <p class="text-sm text-gray-600 mt-1">Upload receipt, invoice, or proof of purchase (PDF or image)</p>
+                </div>
+                
+                <div class="flex justify-center">
+                    <button type="submit" 
+                            class="px-12 py-4 bg-blue-600 hover:bg-blue-700 rounded-lg text-white font-bold shadow-lg transition-transform hover:scale-105 text-xl">
+                        <i class="fas fa-save mr-2"></i>Register Warranty
+                    </button>
+                </div>
+            </form>
+            
+            <div x-show="registerMessage" 
+                 x-text="registerMessage" 
+                 class="mt-6 text-center text-lg font-semibold" 
+                 :class="registerSuccess ? 'text-green-600' : 'text-red-600'"></div>
+        </div>
+
+        <!-- Warranty Status Tab -->
+        <div x-show="activeTab === 'status'" class="bg-gradient-to-br from-white to-purple-50 rounded-2xl shadow-xl p-8 border-2 border-purple-200">
+            <div x-show="!isUserLoggedIn">
+                <h2 class="text-3xl font-bold text-center mb-6 text-gray-800">Check Warranty Status</h2>
+                <p class="text-center text-gray-600 mb-6 text-lg">Please login to view your warranty status</p>
+                <div class="max-w-md mx-auto">
+                    <div class="mb-5">
+                        <label class="block text-gray-700 mb-2 font-semibold">Email</label>
+                        <input type="email" x-model="loginForm.email" placeholder="Enter your email" class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-purple-500 focus:ring-2 focus:ring-purple-200 text-lg">
+                    </div>
+                    <div class="mb-6">
+                        <label class="block text-gray-700 mb-2 font-semibold">Password</label>
+                        <input type="password" x-model="loginForm.password" placeholder="Enter your password" class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-purple-500 focus:ring-2 focus:ring-purple-200 text-lg">
+                    </div>
+                    <div class="flex justify-center mb-4">
+                        <button @click="userLogin()" class="px-12 py-4 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg shadow-lg transition-transform hover:scale-105 text-xl">
+                            <i class="fas fa-sign-in-alt mr-2"></i>Login
+                        </button>
+                    </div>
+                    <div x-show="loginMessage" x-text="loginMessage" class="text-center text-red-600 font-semibold"></div>
+                    <p class="text-center text-gray-600 text-sm">Don't have an account? Register a warranty to create one.</p>
                 </div>
             </div>
-        </template>
-
-        <!-- Register Product -->
-        <template x-if="showRegister">
-            <div class="fixed inset-0 bg-gray-900 bg-opacity-75 flex justify-center items-center z-50">
-                <div class="bg-gray-800 p-8 rounded-lg shadow-lg text-center w-full max-w-md">
-                    <h2 class="text-3xl font-bold mb-4">Register Your Product</h2>
-                    <form @submit.prevent="registerProduct()">
-                        <div class="mb-4">
-                            <label class="block text-gray-400 mb-2">Full Name</label>
-                            <input type="text" x-model="name" class="w-full px-4 py-3 bg-gray-700 text-white rounded-md focus:ring-4 focus:ring-green-500">
-                        </div>
-                        <div class="mb-4">
-                            <label class="block text-gray-400 mb-2">Email</label>
-                            <input type="email" x-model="email" class="w-full px-4 py-3 bg-gray-700 text-white rounded-md focus:ring-4 focus:ring-green-500">
-                        </div>
-                        <div class="mb-4">
-                            <label class="block text-gray-400 mb-2">Serial Number</label>
-                            <input type="text" x-model="productSerial" class="w-full px-4 py-3 bg-gray-700 text-white rounded-md focus:ring-4 focus:ring-green-500" readonly>
-                        </div>
-                        <button type="submit" class="w-full py-3 bg-green-600 hover:bg-green-700 rounded-md text-white font-bold shadow-lg transition-transform hover:scale-105">Submit</button>
-                    </form>
-                    <div x-show="registrationMessage" x-text="registrationMessage" class="mt-4 text-green-500"></div>
-                    <button @click="showRegister = false" class="mt-4 text-gray-400 hover:text-gray-200 transition">Cancel</button>
+            <div x-show="isUserLoggedIn">
+                <h2 class="text-3xl font-bold text-center mb-6 text-gray-800">Check Warranty Status</h2>
+                <p class="text-center text-gray-600 mb-6 text-lg">Enter your QR token or serial number to check warranty status</p>
+                
+                <div class="mb-6">
+                    <label class="block text-gray-700 mb-2 font-semibold">QR Token or Serial Number</label>
+                    <input type="text" 
+                           x-model="statusForm.identifier" 
+                           placeholder="Enter QR token or serial number" 
+                           class="w-full px-4 py-4 bg-gray-50 text-gray-800 rounded-lg border-2 border-gray-300 focus:border-purple-500 focus:ring-2 focus:ring-purple-200 transition text-lg">
+                </div>
+                
+                <div class="flex justify-center">
+                    <button @click="checkWarrantyStatus()" 
+                            class="px-12 py-4 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg shadow-lg transition-transform hover:scale-105 text-xl">
+                        <i class="fas fa-search mr-2"></i>Check Status
+                    </button>
                 </div>
             </div>
-        </template>
+            
+            <div x-show="statusMessage" 
+                 x-text="statusMessage" 
+                 class="text-center mt-6 text-lg font-semibold" 
+                 :class="statusRegistered ? 'text-green-600' : 'text-yellow-600'"></div>
+            
+            <template x-if="statusResult && statusResult.registered">
+                <div class="mt-8 p-8 bg-gradient-to-br from-purple-50 to-purple-100 rounded-2xl border-2 border-purple-300 shadow-xl">
+                    <div class="text-center mb-6">
+                        <i class="fas fa-check-circle text-purple-600 text-6xl mb-4"></i>
+                        <p class="text-2xl font-bold text-gray-800">Warranty Registered</p>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-white rounded-xl p-4 border-2 border-gray-200 shadow-lg">
+                            <p class="text-sm text-gray-600 font-semibold mb-1">Registration Date</p>
+                            <p class="text-lg text-gray-800 font-bold" x-text="formatDate(statusResult.registration_date)"></p>
+                        </div>
+                        <div x-show="statusResult.purchase_date" class="bg-white rounded-xl p-4 border-2 border-gray-200 shadow-lg">
+                            <p class="text-sm text-gray-600 font-semibold mb-1">Purchase Date</p>
+                            <p class="text-lg text-gray-800 font-bold" x-text="formatDate(statusResult.purchase_date)"></p>
+                        </div>
+                        <div x-show="statusResult.expiry_date" class="bg-white rounded-xl p-4 border-2 border-gray-200 shadow-lg">
+                            <p class="text-sm text-gray-600 font-semibold mb-1">Warranty Expiry</p>
+                            <p class="text-lg text-gray-800 font-bold" x-text="formatDate(statusResult.expiry_date)"></p>
+                        </div>
+                        <div class="bg-white rounded-xl p-4 border-2 border-gray-200 shadow-lg">
+                            <p class="text-sm text-gray-600 font-semibold mb-1">Status</p>
+                            <span :class="{
+                                'bg-yellow-100 text-yellow-800': statusResult.status === 'pending',
+                                'bg-green-100 text-green-800': statusResult.status === 'approved',
+                                'bg-red-100 text-red-800': statusResult.status === 'rejected'
+                            }" class="px-3 py-1 rounded-full text-sm font-semibold" x-text="statusResult.status?.toUpperCase() || 'PENDING'"></span>
+                        </div>
+                    </div>
+                </div>
+            </template>
+        </div>
+
+        <!-- Rate Limit Warning -->
+        <div x-show="rateLimitError" 
+             class="fixed bottom-4 right-4 bg-red-600 text-white p-6 rounded-xl shadow-xl max-w-sm border-2 border-red-700">
+            <p class="font-bold text-lg mb-2"><i class="fas fa-exclamation-triangle mr-2"></i>Rate Limit Exceeded</p>
+            <p class="text-sm">Please wait a moment before trying again.</p>
+        </div>
     </div>
+    
+    <!-- Footer -->
+    <footer class="bg-white border-t border-gray-200 mt-12">
+        <div class="max-w-7xl mx-auto px-6 py-6">
+            <div class="text-center text-gray-600">
+                <p class="font-semibold">© 2025 Product Verifier. All rights reserved.</p>
+            </div>
+        </div>
+    </footer>
 
-    <!-- AlpineJS for interactivity -->
     <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.9.1/dist/cdn.min.js"></script>
-
 </body>
 </html>
